@@ -1084,6 +1084,7 @@ const SIGNED = [
   ['BANK_VAULT_FEE.ABOVE', 25000000],
   ['LOADOUT_INSURANCE.HOURS', 24],
   ['TURF_SKIRMISH.AMMO', 10],
+  ['HIGH_TIER_FATIGUE.FLOOR', 0.25],
 ];
 
 const resolve = (path) => path.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), R);

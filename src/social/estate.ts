@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, assertAccountNotBleeding, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, ELDER_CENTURION_HEIR_LVL, ELDER_CENTURION_MIN_LVL, ELDER_CENTURION_PRESTIGE_BONUS, M3, LOAN, PACING, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
@@ -1578,6 +1578,9 @@ export async function retireElder(
 
   const acct = h.acct || {};
   acct.retired_elders = Number(acct.retired_elders || 0) + 1;
+  const isCenturionElder = lvl >= ELDER_CENTURION_MIN_LVL;
+  const bonusPrestige = isCenturionElder ? ELDER_CENTURION_PRESTIGE_BONUS : 0;
+  const heirStartLevel = isCenturionElder ? ELDER_CENTURION_HEIR_LVL : 1;
   const estateCtx = {
     ...h,
     victimAcct: acct,
@@ -1591,6 +1594,16 @@ export async function retireElder(
     disciplineEchoMult: 0.35,
     ...(prelockedCharIds ? { prelockedCharIds } : {}),
   });
+  if (bonusPrestige > 0) {
+    acct.prestige = Number(acct.prestige || 0) + bonusPrestige;
+  }
+  if (isCenturionElder && res.heirId) {
+    const startRespect = Math.ceil(PACING.LEVEL_DIVISOR * heirStartLevel * heirStartLevel) + 5;
+    await client.query(
+      'UPDATE characters SET respect = GREATEST(respect, $2) WHERE id = $1',
+      [res.heirId, startRespect],
+    );
+  }
   await client.query(
     'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2, omr = $3, unbonding = $4, staked = $5 WHERE account_id=$1',
     [ch.account_id, Number(acct.prestige || 0), Number(acct.omr || 0), Number(acct.unbonding || 0), Number(acct.staked || 0)],
@@ -1602,6 +1615,9 @@ export async function retireElder(
     op: 'dynasty_retire',
     retiredName,
     retiredLevel: lvl,
+    elderTier: isCenturionElder ? 'centurion' : 'made',
+    heirStartLevel,
+    bonusPrestige,
     heirId: res.heirId,
     heirName,
     generation: nextGen,

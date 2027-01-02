@@ -667,11 +667,48 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       ]
     : [];
   const collectAllReady = canActOnStreet && !ch.indicted_at && (totalPendingCash >= 1 || readyBatches > 0);
+  const estateTierNow = Math.max(0, Math.floor(Number(h?.owned?.estate?.tier || 0)));
+  const crownTierNow = Math.max(0, Math.floor(Number(h?.acct?.dynasty_crown || 0)));
+  const retiredEldersNow = Math.max(0, Math.floor(Number(h?.acct?.retired_elders || 0)));
+  const capoSteps = [
+    { id: 'fronts2', label: 'Operate 2+ Empire fronts', done: bizRows.length >= 2, progress: Math.min(2, bizRows.length), target: 2, tab: 'empire' },
+    { id: 'family', label: 'Join or found a Family', done: Boolean(h?.owned?.gangId), progress: h?.owned?.gangId ? 1 : 0, target: 1, tab: 'family' },
+    { id: 'lvl35', label: 'Unlock Lv 35 lock jobs & Vaults', done: lvl >= 35, progress: Math.min(35, lvl), target: 35, tab: 'streets' },
+    { id: 'estate1', label: 'Establish a Country Estate', done: estateTierNow >= 1, progress: Math.min(1, estateTierNow), target: 1, tab: 'estate' },
+    { id: 'event_op', label: 'Run a Daily Caper or District Flashpoint', done: Boolean(caperDoneToday || fpCoop?.joinedRole), progress: (caperDoneToday || fpCoop?.joinedRole) ? 1 : 0, target: 1, tab: 'streets' },
+  ];
+  const donSteps = [
+    { id: 'turf_cmd', label: 'Hold Family territory or lead a Family', done: terrRows.length > 0 || h?.owned?.gangRole === 'boss', progress: (terrRows.length > 0 || h?.owned?.gangRole === 'boss') ? 1 : 0, target: 1, tab: 'family' },
+    { id: 'crown1', label: 'Ascend Dynasty Crown Tier 1+', done: crownTierNow >= 1, progress: Math.min(1, crownTierNow), target: 1, tab: 'life' },
+    { id: 'estate3', label: 'Expand Estate to Tier 3+', done: estateTierNow >= 3, progress: Math.min(3, estateTierNow), target: 3, tab: 'estate' },
+    { id: 'lvl100', label: 'Reach Lv 100 Centurion Elder', done: lvl >= 100, progress: Math.min(100, lvl), target: 100, tab: 'life' },
+    { id: 'retire_elder', label: 'Retire an Elder bloodline for Lv 15 Heir & Prestige', done: retiredEldersNow >= 1, progress: Math.min(1, retiredEldersNow), target: 1, tab: 'life' },
+  ];
+  const capoLedger = {
+    title: "Capo's Ledger",
+    minLevel: 15,
+    maxLevel: 59,
+    active: lvl >= 15 && lvl < 60,
+    completedCount: capoSteps.filter((s) => s.done).length,
+    totalSteps: capoSteps.length,
+    steps: capoSteps,
+  };
+  const donLedger = {
+    title: "Don's Ledger",
+    minLevel: 60,
+    softCapLevel: 125,
+    active: lvl >= 60,
+    completedCount: donSteps.filter((s) => s.done).length,
+    totalSteps: donSteps.length,
+    steps: donSteps,
+  };
 
   return {
     items,
     alerts,
     flashpointCoop,
+    capoLedger,
+    donLedger,
     ready: readyN,
     done: doneN,
     total: items.length,

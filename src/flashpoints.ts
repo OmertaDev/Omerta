@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from './types.ts';
 import { GameError, bus, ledger } from './game.ts';
-import { flashpointOf, hospitalized, jailed, levelOf, safeHoused, usd, witproActive } from './rules.ts';
+import { FLASHPOINT_MERC_FEE, flashpointOf, hospitalized, jailed, levelOf, safeHoused, usd, witproActive } from './rules.ts';
 import { activeReferendumEffects } from './referendum.ts';
 import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 
@@ -85,6 +85,8 @@ export interface FlashpointCoopBoard {
   filledCount: number;
   totalRoles: number;
   estimatedShareCash: number;
+  mercFee: number;
+  canHireMerc: boolean;
   roles: Array<{
     id: string;
     name: string;
@@ -165,6 +167,7 @@ async function settleSlotInClient(
   const charLvlById = new Map<string, number>();
   const gangCounts = new Map<string, number>();
   for (const cid of charIds) {
+    if (cid.startsWith('MERC:')) continue;
     if (activeCh && String(activeCh.id) === cid) {
       if (activeCh.alive !== false) {
         livingIds.add(cid);
@@ -361,6 +364,8 @@ export async function flashpointCoopBoard(
     filledCount: rows.length,
     totalRoles: FLASHPOINT_ROLES.length,
     estimatedShareCash: perHeadCash,
+    mercFee: FLASHPOINT_MERC_FEE,
+    canHireMerc: Boolean(joinedRole && !settled && rows.length < FLASHPOINT_ROLES.length && String(ch.loc || '') === fp.districtId),
     roles: FLASHPOINT_ROLES.map((role) => {
       const taken = byRole.get(role.id) || null;
       return {
@@ -483,5 +488,101 @@ export async function joinFlashpointCoop(
     summary: settled
       ? `Flashpoint Co-op pulled in ${fp.districtName}! Your share: ${usd(payoutCash)} + ${payoutRespect} respect.`
       : `Locked in ${role.name} for ${fp.districtName} Flashpoint (${filled}/${FLASHPOINT_ROLES.length} roles filled).`,
+  };
+}
+
+// Wave 12 — Paid AI Syndicate Mercenary seat-fill for District Flashpoint Co-op.
+// Lets a committed player fill an open role for $25,000 pocket cash (burned as heist:flashpoint_merc,
+// merc takes $0 payout -> zero minting) so solo / off-peak players can always settle a Flashpoint.
+export async function hireFlashpointMerc(
+  ch: CharacterRecord,
+  optsInput: { roleId?: unknown; settleNow?: boolean } | string | null | undefined,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts: { expectedSlot?: number; prelockedCharIds?: ReadonlySet<string> | null } = {},
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot hire a Flashpoint mercenary from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before hiring a Flashpoint mercenary.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot hire a Flashpoint mercenary under witness protection.');
+
+  const parsed = typeof optsInput === 'string'
+    ? { roleId: optsInput, settleNow: false }
+    : (optsInput && typeof optsInput === 'object' ? optsInput : {});
+  const fp = flashpointOf();
+  if (opts.expectedSlot !== undefined && fp.slot !== opts.expectedSlot) {
+    throw new GameError('contention', 'Flashpoint window just rotated — retry.');
+  }
+  if (String(ch.loc || '') !== fp.districtId) {
+    throw new GameError('district', `Travel to ${fp.districtName} to hire a Flashpoint mercenary.`, { district: fp.districtId });
+  }
+  if (Number(ch.cash || 0) < FLASHPOINT_MERC_FEE) {
+    throw new GameError('cash', `Hiring a Syndicate Mercenary costs ${usd(FLASHPOINT_MERC_FEE)} in pocket cash.`);
+  }
+
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(fp.slot)]);
+  const existing = (await client.query(
+    'SELECT * FROM flashpoint_contributions WHERE slot=$1 ORDER BY role_id ASC FOR UPDATE',
+    [fp.slot],
+  )).rows as ContribRow[];
+
+  if (existing.some((r) => Boolean(r.settled))) {
+    throw new GameError('flashpoint_settled', 'This 2-hour Flashpoint Co-op has already settled.');
+  }
+  if (!existing.some((r) => String(r.account_id) === String(h.accountId))) {
+    throw new GameError('not_joined', 'Join a Flashpoint role first before hiring a Syndicate Mercenary.');
+  }
+  const takenRoles = new Set(existing.map((r) => String(r.role_id)));
+  const wantedRole = parsed.roleId ? roleDefOf(parsed.roleId) : FLASHPOINT_ROLES.find((r) => !takenRoles.has(r.id)) || null;
+  if (!wantedRole) {
+    throw new GameError('full', 'All four Flashpoint roles are already filled.');
+  }
+  if (takenRoles.has(wantedRole.id)) {
+    throw new GameError('role_taken', `${wantedRole.name} is already claimed — pick another open role.`);
+  }
+
+  const mercId = `MERC:${fp.slot}:${wantedRole.id}`;
+  ch.cash = Number(ch.cash || 0) - FLASHPOINT_MERC_FEE;
+  await ledger(client, {
+    characterId: ch.id,
+    currency: 'cash',
+    amount: -FLASHPOINT_MERC_FEE,
+    reason: 'heist:flashpoint_merc',
+    counterparty: `slot:${fp.slot}`,
+  });
+
+  await client.query(
+    `INSERT INTO flashpoint_contributions
+       (slot, role_id, character_id, account_id, character_name, district, power)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [fp.slot, wantedRole.id, mercId, mercId, 'Syndicate Mercenary [AI]', fp.districtId, 28],
+  );
+
+  const filled = existing.length + 1;
+  let settled = false;
+  let payoutCash = 0;
+  let payoutRespect = 0;
+  if (filled >= FLASHPOINT_ROLES.length || (Boolean(parsed.settleNow) && filled >= FLASHPOINT_COOP_MIN_CREW)) {
+    const res = await settleSlotInClient(client, fp.slot, ch, h.notify, opts.prelockedCharIds || null);
+    settled = res.settled;
+    payoutCash = res.payoutCash;
+    payoutRespect = res.payoutRespect;
+  }
+
+  return {
+    ok: true,
+    op: 'flashpoint_merc',
+    slot: fp.slot,
+    roleId: wantedRole.id,
+    roleName: wantedRole.name,
+    fee: FLASHPOINT_MERC_FEE,
+    filled,
+    totalRoles: FLASHPOINT_ROLES.length,
+    settled,
+    payoutCash,
+    payoutRespect,
+    summary: settled
+      ? `Syndicate Mercenary locked ${wantedRole.name} and pulled the ${fp.districtName} Flashpoint! Your share: ${usd(payoutCash)} + ${payoutRespect} respect.`
+      : `Hired Syndicate Mercenary (${usd(FLASHPOINT_MERC_FEE)}) for ${wantedRole.name} (${filled}/${FLASHPOINT_ROLES.length} roles filled).`,
   };
 }

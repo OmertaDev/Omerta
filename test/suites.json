@@ -276,6 +276,7 @@
     "node test/audit-r3-f7.js",
     "node test/audit-r3-f8.js",
     "node test/audit-r3-f9.js",
-    "node test/audit-r3-coord.js"
+    "node test/audit-r3-coord.js",
+    "node test/wave12-13-endgame-overhaul.js"
   ]
 }

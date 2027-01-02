@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M8 — the TAILOR & ENGRAVER: the vanity/identity shop. Every purchase here is pure STATUS —
 import { GameError, cleanText } from './game.ts';
-import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf, inHole, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf, inHole, jailed, hospitalized, safeHoused, usd, witproActive } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 
 function parseDecimal(value: unknown): { coeff: bigint; scale: number } {
@@ -181,9 +181,10 @@ export async function recolorGang(ch: CharacterRecord, color: DomainValue, clien
   return { ok: true, color: c, omr: VANITY.GANG_COLOR_OMR };
 }
 
-export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss commissions the family seal.');
   assertGangVanityActor(ch);
+  const currency = String(rawCurrency || 'omr').trim().toLowerCase() === 'cash' ? 'cash' : 'omr';
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
@@ -192,21 +193,43 @@ export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: Ac
   }
   const next = GANG_SEALS.find((s: DomainValue) => s.tier === Number(g.seal || 0) + 1);
   if (!next) throw new GameError('maxed', 'The family already bears the highest seal there is.');
+  if (currency === 'cash') {
+    const cashCost = Number((next as DomainValue).cashCost || 0);
+    if (!(cashCost > 0)) throw new GameError('omr_only', `${art(next.name, 'The')} requires $OMR.`);
+    if (Number(g.treasury || 0) < cashCost) {
+      throw new GameError('treasury', `${art(next.name, 'The')} takes ${usd(cashCost)} from the family treasury (${usd(Math.floor(Number(g.treasury || 0)))} on hand).`);
+    }
+    await client.query('UPDATE gangs SET treasury = treasury - $2, seal = $3 WHERE id=$1', [g.id, cashCost, next.tier]);
+    await h.ledger(client, { currency: 'cash', amount: -cashCost, reason: 'vanity:gang:seal', counterparty: g.id });
+    if (h.owned.gang) { h.owned.gang.seal = next.tier; h.owned.gang.treasury = Number(g.treasury) - cashCost; }
+    await h.track(client, ch.account_id, 'gang_seal', { tier: next.tier, currency: 'cash', cash: cashCost });
+    return {
+      ok: true,
+      op: 'gang_seal',
+      currency: 'cash',
+      cash: cashCost,
+      seal: { tier: next.tier, name: next.name },
+      treasury: Math.floor(Number(g.treasury) - cashCost),
+      reserve: Number(g.omr_reserve),
+      nextSeal: sealOf(next.tier + 1) || null,
+    };
+  }
   if (Number(g.omr_reserve) < next.omr)
     throw new GameError('reserve', `${art(next.name, 'The')} takes ${next.omr} $OMR from the family reserve (${Math.floor(Number(g.omr_reserve))} on hand). Tribute $OMR to fill it.`);
   await client.query('UPDATE gangs SET omr_reserve = omr_reserve - $2, seal = $3 WHERE id=$1', [g.id, next.omr, next.tier]);
   await h.ledger(client, { currency: 'omr', amount: -next.omr, reason: 'vanity:gang:seal', counterparty: g.id });
   if (h.owned.gang) { h.owned.gang.seal = next.tier; h.owned.gang.omr_reserve = Number(g.omr_reserve) - next.omr; }
   await h.track(client, ch.account_id, 'gang_seal', { tier: next.tier, omr: next.omr });
-  return { ok: true, seal: { tier: next.tier, name: next.name }, reserve: Number(g.omr_reserve) - next.omr,
+  return { ok: true, currency: 'omr', seal: { tier: next.tier, name: next.name }, reserve: Number(g.omr_reserve) - next.omr,
            nextSeal: sealOf(next.tier + 1) || null };
 }
 
 // ── THE FOUNDATION — the family charity: a tiered institution bought SEQUENTIALLY by the boss/
-export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
   assertGangVanityActor(ch);
+  const currency = String(rawCurrency || 'omr').trim().toLowerCase() === 'cash' ? 'cash' : 'omr';
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'No family to endow.');
   if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
@@ -215,13 +238,34 @@ export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike,
     throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
   const next = FOUNDATION.TIERS.find((t: DomainValue) => t.tier === Number(g.foundation || 0) + 1);
   if (!next) throw new GameError('maxed', 'The family is already the highest pillar of the community there is.');
+  if (currency === 'cash') {
+    const cashCost = Number((next as DomainValue).cashCost || 0);
+    if (!(cashCost > 0)) throw new GameError('omr_only', `${art(next.name, 'The')} requires $OMR.`);
+    if (Number(g.treasury || 0) < cashCost) {
+      throw new GameError('treasury', `${art(next.name, 'The')} takes ${usd(cashCost)} from the family treasury (${usd(Math.floor(Number(g.treasury || 0)))} on hand).`);
+    }
+    await client.query('UPDATE gangs SET treasury = treasury - $2, foundation = $3 WHERE id=$1', [g.id, cashCost, next.tier]);
+    await h.ledger(client, { currency: 'cash', amount: -cashCost, reason: 'foundation:tier', counterparty: g.id });
+    if (h.owned.gang) { h.owned.gang.foundation = next.tier; h.owned.gang.treasury = Number(g.treasury) - cashCost; }
+    await h.track(client, ch.account_id, 'gang_foundation', { tier: next.tier, currency: 'cash', cash: cashCost });
+    return {
+      ok: true,
+      op: 'gang_foundation',
+      currency: 'cash',
+      cash: cashCost,
+      foundation: { tier: next.tier, name: next.name, bustMult: next.bustMult },
+      treasury: Math.floor(Number(g.treasury) - cashCost),
+      reserve: Number(g.omr_reserve),
+      nextFoundation: foundationOf(next.tier + 1) || null,
+    };
+  }
   if (Number(g.omr_reserve) < next.omr)
     throw new GameError('reserve', `${art(next.name, 'The')} takes ${next.omr} $OMR from the family reserve (${Math.floor(Number(g.omr_reserve))} on hand). Tribute $OMR to fill it.`);
   await client.query('UPDATE gangs SET omr_reserve = omr_reserve - $2, foundation = $3 WHERE id=$1', [g.id, next.omr, next.tier]);
   await h.ledger(client, { currency: 'omr', amount: -next.omr, reason: 'foundation:tier', counterparty: g.id });
   if (h.owned.gang) { h.owned.gang.foundation = next.tier; h.owned.gang.omr_reserve = Number(g.omr_reserve) - next.omr; }
   await h.track(client, ch.account_id, 'gang_foundation', { tier: next.tier, omr: next.omr });
-  return { ok: true, foundation: { tier: next.tier, name: next.name, bustMult: next.bustMult },
+  return { ok: true, currency: 'omr', foundation: { tier: next.tier, name: next.name, bustMult: next.bustMult },
            reserve: Number(g.omr_reserve) - next.omr, nextFoundation: foundationOf(next.tier + 1) || null };
 }
 

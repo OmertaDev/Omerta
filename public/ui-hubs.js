@@ -18,10 +18,10 @@
       ['stable', 'The Stable'],
     ],
     holdings: [
-      ['portfolio', 'Capital & $OMR'],
       ['estate', 'The Estate'],
       ['deeds', 'Street Deeds'],
-      ['store', 'The Store'],
+      ['portfolio', 'Pre-Mainnet Vault ($OMR)'],
+      ['store', 'Store (Pre-Mainnet)'],
     ],
     syndicate: [
       ['profile', 'My Profile'],

@@ -3136,8 +3136,18 @@
       return `\u{1F6E1} 24h Loadout Insurance active — $${fmt(body.cost)} burned (-${body.lootProtectionPct || 35}% PvP cash loss)`;
     if (body && body.ok && body.op === 'turf_skirmish')
       return body.won
-        ? `\u{2694} Turf skirmish in ${txt(body.district)} WON — chipped ${fmt(body.garrisonChipped || 0)} garrison${body.bounty ? ` · +$${fmt(body.bounty)} bounty` : ''}${body.momentumAdded ? ` · +${fmt(body.momentumAdded)} momentum` : ''} · +${fmt(body.respect || 0)} rep`
+        ? `\u{2694} Turf skirmish in ${txt(body.district)} WON — chipped ${fmt(body.garrisonChipped || 0)} garrison${body.breachChargeUsed ? ' (💥 Breach Charge +35%)' : ''}${body.contestTriggered ? ' · 🔥 24h TURF CONTEST OPENED!' : ''}${body.bounty ? ` · +$${fmt(body.bounty)} bounty` : ''}${body.momentumAdded ? ` · +${fmt(body.momentumAdded)} momentum` : ''} · +${fmt(body.respect || 0)} rep`
         : `\u{1F6D1} Turf skirmish in ${txt(body.district)} repelled — 10m hospital (non-lethal) · defender garrison +${fmt(body.garrisonFortified || 500)}`;
+    if (body && body.ok && body.op === 'flashpoint_merc')
+      return body.summary || `\u{1F4BC} Syndicate Mercenary locked ${txt(body.roleName || body.roleId)} ($${fmt(body.fee || 25000)})${body.settled ? ` — pulled! +$${fmt(body.payoutCash || 0)}` : ''}`;
+    if (body && body.ok && body.op === 'gang_seal')
+      return `\u{1F48D} Commissioned ${txt(body.seal?.name || 'Family Seal')} (${body.currency === 'cash' ? `$${fmt(body.cash || 0)} treasury cash` : 'family $OMR reserve'}).`;
+    if (body && body.ok && body.op === 'gang_foundation')
+      return `\u{1F3DB} Endowed ${txt(body.foundation?.name || 'Family Foundation')} (${body.currency === 'cash' ? `$${fmt(body.cash || 0)} treasury cash` : 'family $OMR reserve'}).`;
+    if (body && body.ok && body.op === 'craft_kit')
+      return `\u{1F9F0} Crafted ${txt(body.name || body.item)} (${fmt(body.qty || 1)} in pack) — $${fmt(body.cost || 0)} · ${txt(body.effect || '')}`;
+    if (body && body.ok && body.op === 'use_tactical_kit')
+      return `\u{1F4E1} Deployed ${txt(body.name || body.item)} — −${fmt(body.heatCut || 0)} heat · −${fmt(body.exposureCut || 0)} federal exposure (${fmt(body.remaining || 0)} left).`;
     if (body && body.ok && 'title' in body && body.tier === undefined)
       return body.title ? `they call you ${txt(body.title)} now${body.omr ? ` \u00B7 ${fmt(body.omr)} $OMR` : ''}` : 'title dropped — just your name from here, and that costs nothing';
     if (body && body.ok && body.lab && body.cap !== undefined) return `\u{1F9EA} the lab is ${art(body.name || body.lab, 'a')} now — ${body.cap} units a batch${body.cost ? ` · $${fmt(body.cost)}` : ''}${body.omr ? ` + ${fmt(body.omr)} $OMR` : ''}`;
@@ -7986,7 +7996,7 @@
     ['Vice', ['den', 'speakeasy', 'boxing', 'races', 'stable']],
     ['Blood', ['pvp', 'loans', 'law', 'pen', 'wire']],
     ['Family', ['family', 'world', 'map', 'deeds', 'crew', 'discover', 'profile']],
-    ['Legit', ['portfolio', 'estate', 'store', 'deck']],
+    ['Legit', ['estate', 'portfolio', 'store', 'deck']],
   ];
   const hubBarOf = (activeId, hubKey) => (window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar(activeId, hubKey) : '');
   // THE SCREEN PLATES — one image per screen (public/art, served by GET /art/:file). A screen that
@@ -9447,9 +9457,9 @@
 
       ${sect('fam-foundation', `The Foundation ${g.foundation ? '· ' + g.foundation : ''}`, 'the family charity — public philanthropy that softens every member\'s RICO odds', `
       <div class="d" style="color:var(--dim);font-size:12.5px">the family charity — public philanthropy that launders the family's reputation: every member's RICO conviction odds ×${g.foundationBustMult ?? 1} AND their investigation meter cools ${g.foundationBleedMult ?? 1}× faster (keeps files thin)${g.foundationTier ? ` (tier ${g.foundationTier})` : ''}. Endowed from the $OMR reserve.</div>
-      ${g.nextFoundation ? `<div class="card" style="margin-top:4px"><span class="t">Next: ${esc(g.nextFoundation.name)} — ${g.nextFoundation.omr} $OMR</span>
+      ${g.nextFoundation ? `<div class="card" style="margin-top:4px"><span class="t">Next: ${esc(g.nextFoundation.name)} — ${g.nextFoundation.omr} $OMR${g.nextFoundation.cashCost ? ` · or $${fmt(g.nextFoundation.cashCost)} treasury cash` : ''}</span>
         <div class="d">${esc(g.nextFoundation.blurb || '')} · softens odds ×${g.nextFoundation.bustMult}</div>
-        ${canCommand ? `<button class="act" data-do="POST /v1/gangs/foundation">endow ${esc(g.nextFoundation.name)} (${g.nextFoundation.omr} $OMR from reserve)</button>` : '<span class="d" style="color:var(--dim)">the boss/underboss endows the foundation</span>'}</div>`
+        ${canCommand ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button class="act" data-do="POST /v1/gangs/foundation">endow (${g.nextFoundation.omr} $OMR)</button>${g.nextFoundation.cashCost ? `<button class="act prime" data-do="POST /v1/gangs/foundation" data-body='{"currency":"cash"}'>endow ($${fmt(g.nextFoundation.cashCost)} cash)</button>` : ''}</div>` : '<span class="d" style="color:var(--dim)">the boss/underboss endows the foundation</span>'}</div>`
         : '<span class="d" style="color:var(--dim)">the family is the highest pillar of the community there is.</span>'}
       <div class="d" style="margin-top:4px"><a href="#" id="foundation-lb-link">the philanthropy leaderboard →</a></div>
       <div id="foundation-lb"></div>`)}
@@ -9469,7 +9479,7 @@
 
       ${sect('fam-regalia', 'Family Regalia', 'status badges bought from the $OMR reserve — the boss\'s call', `
       <div class="card"><span class="t">Seal: ${g.seal || 'none'}</span>
-        ${g.nextSeal ? (boss ? `<button class="act" data-do="POST /v1/gangs/vanity/seal">commission ${esc(art(g.nextSeal.name))} (${g.nextSeal.omr} $OMR)</button>` : '<span class="d" style="color:var(--dim)"> — the boss commissions seals</span>') : '<span class="chip good"> Obsidian — the finest seal in the city</span>'}</div>
+        ${g.nextSeal ? (boss ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button class="act" data-do="POST /v1/gangs/vanity/seal">commission ${esc(art(g.nextSeal.name))} (${g.nextSeal.omr} $OMR)</button>${g.nextSeal.cashCost ? `<button class="act prime" data-do="POST /v1/gangs/vanity/seal" data-body='{"currency":"cash"}'>commission ($${fmt(g.nextSeal.cashCost)} cash)</button>` : ''}</div>` : '<span class="d" style="color:var(--dim)"> — the boss commissions seals</span>') : '<span class="chip good"> Obsidian — the finest seal in the city</span>'}</div>
       ${boss ? `<div class="card" style="margin-top:6px"><span class="t">Crest &amp; Name</span>
         <div style="margin-top:4px"><input id="crest-color" placeholder="#rrggbb" size="9"> <button class="act" id="crest-go">recolor the crest (${rules?.seals?.colorOmr ?? ''} $OMR)</button></div>
         <div style="margin-top:4px"><input id="fam-rename" placeholder="new family name" size="16"> <input id="fam-retag" placeholder="TAG" size="5" maxlength="4"> <button class="act" id="fam-rename-go">rename the family (${rules?.seals?.renameOmr ?? ''} $OMR)</button></div></div>` : ''}`)}
@@ -12583,7 +12593,22 @@ async function renderStart() {
     const showGuestSaveBanner = Boolean(guestSaveMilestone && guestSaveDismissed !== guestSaveMilestone);
     const opsLedgerInner = `${!firstJobBeat && !showDigestCard ? paperCard : ''}${morningBriefingCard}${bookStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}`;
     const opsLedgerHasCritical = alertsList.some((a) => a.severity === 'critical');
+    const activeSpineLedger = dy?.donLedger?.active ? dy.donLedger : (dy?.capoLedger?.active ? dy.capoLedger : null);
+    const spineLedgerCard = activeSpineLedger ? `
+      <section class="card" id="start-progression-ledger" style="margin-bottom:12px;border-color:var(--gold)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">📒 ${esc(activeSpineLedger.title)}</span>
+          <span class="chip good">${fmt(activeSpineLedger.completedCount)}/${fmt(activeSpineLedger.totalSteps)} complete${activeSpineLedger.softCapLevel ? ` · Combat Soft-Cap L${fmt(activeSpineLedger.softCapLevel)}` : ''}</span>
+        </div>
+        <div class="d" style="margin:4px 0 6px">${activeSpineLedger.softCapLevel ? 'Endgame prestige spine — Centurion Elders (L100+) retire into a Lv 15 Heir + +25 Bonus Prestige.' : 'Mid-game power spine — build Empire fronts, join a Family, and break into Lv 35+ Lock Vaults.'}</div>
+        <div style="display:grid;gap:5px">${(activeSpineLedger.steps || []).map((stepRow) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>${stepRow.done ? '✅' : '▫️'} ${esc(stepRow.label)} <span class="d">(${fmt(stepRow.progress)}/${fmt(stepRow.target)})</span></span>
+            ${stepRow.done ? '' : `<button type="button" class="act" data-go-tab="${esc(stepRow.tab)}" style="font-size:11px;padding:2px 8px">Open →</button>`}
+          </div>`).join('')}</div>
+      </section>` : '';
     const secondaryStartBoards = `
+      ${spineLedgerCard}
       ${rookieBoostSpotlight}
       ${nextCrime ? `<p class="d">Next crime unlock at level ${nextCrime.level}: ${nextCrime.names.map(esc).join(', ')}. <button class="act" data-go-tab="streets">Work toward this unlock</button></p>` : ''}
       ${waiting.clocks.length ? `<details class="card"><summary>While you wait</summary>
@@ -15831,6 +15856,19 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d" style="color:var(--dim);font-size:11px">$${fmt(m.cash)} + ${m.cb} crates + ${m.steel} Steel · ${esc(m.desc)}</div>
           ${installed ? '' : `<button class="act" data-craft="${esc(m.id)}"${lvlOk ? '' : ' disabled'}>${lvlOk ? 'forge &amp; install' : `lvl ${m.minLvl}+`}</button>`}</div>`;
       }).join('')}</div>` : ''}
+      ${(rules?.tacticalKits || []).length ? `<h3 style="margin-top:12px">Tactical Conflict Kits <span class="d" style="font-size:11px">(consumable war &amp; heist boosters · Cut Swiss Steel: ${fmt(me.shipment || 0)})</span></h3>
+      <div class="grid">${rules.tacticalKits.map((k) => {
+        const qty = Number((me.items && me.items[k.id]) || 0);
+        const lvlOk = (me.level || 0) >= (k.minLvl || 1);
+        const maxed = qty >= Number(k.maxStack || 5);
+        return `<div class="card"${qty > 0 ? ' style="border-color:var(--gold)"' : ''}><span class="t">${esc(k.name)}</span>${qty > 0 ? ` <span class="chip good">×${fmt(qty)} READY</span>` : !lvlOk ? ` <span class="chip">🔒 lvl ${k.minLvl}+</span>` : ''}
+          <div class="d">${esc(k.effect)}</div>
+          <div class="d" style="color:var(--dim);font-size:11px">$${fmt(k.cash)} + ${k.cb} crates + ${k.steel} Steel · ${esc(k.desc)}</div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+            <button class="act" data-craft="${esc(k.id)}"${lvlOk && !maxed ? '' : ' disabled'}>${!lvlOk ? `lvl ${k.minLvl}+` : maxed ? 'pack full' : 'craft kit'}</button>
+            ${qty > 0 && k.id === 'kit_wire_scrambler' ? `<button class="act prime" data-use="${esc(k.id)}">deploy now (−25 heat)</button>` : ''}
+          </div></div>`;
+      }).join('')}</div>` : ''}
       <h2 style="margin-top:12px">Active Gear Loadout (${(me.gearLoadout || []).length}/${me.gearSlots || 3} slots) &amp; Salvage Forge</h2>
       <div class="card">
         <div class="d">Equip up to <b>${me.gearSlots || 3}</b> owned gear pieces at once, or forge starter Common gear from workshop salvage + $15,000 cash.</div>
@@ -16676,6 +16714,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               : `<button type="button" class="act${canJoin ? ' prime' : ''}" data-fp-role="${esc(r.id)}"${canJoin ? groundOff('Joining a Flashpoint Co-op') : ' disabled'}>${fp.settled ? 'Closed' : fp.joinedRole ? 'Seat locked' : !fp.here ? `Go to ${esc(fp.districtName)}` : Number(me?.nerve || 0) < Number(fp.nerveCost || 8) ? `Need ${fmt(fp.nerveCost || 8)} nerve` : `Take ${esc(r.name)} (${fmt(fp.nerveCost || 8)} nerve)`}</button>`}
           </div>`;
         }).join('')}</div>
+        ${fp.canHireMerc ? `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="act prime" data-fp-merc="1"${groundOff('Hiring a Flashpoint mercenary')}>🤖 Hire Syndicate Merc &amp; Pull ($${fmt(fp.mercFee || 25000)})</button>
+          <span class="d" style="font-size:11px">Fills an open seat with a paid Syndicate Mercenary (burns $${fmt(fp.mercFee || 25000)} cash) and settles immediately once ≥2 crew are seated.</span>
+        </div>` : ''}
         ${fp.lastWindow ? `<div class="d" style="font-size:11px;margin-top:6px">Last window (${esc(fp.lastWindow.district)}): ${fmt(fp.lastWindow.crewCount)} crew · ${fp.lastWindow.settled ? `$${fmt(fp.lastWindow.totalCash)} paid out` : 'did not hit min crew'}</div>` : ''}
       </div>` : ''}
 
@@ -16843,6 +16885,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/travel/${b.dataset.fpTravel}`, {}).then(() => renderScores()));
     t.querySelectorAll('[data-fp-role]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/flashpoints/coop/join', { roleId: b.dataset.fpRole }).then(() => renderScores()));
+    t.querySelectorAll('[data-fp-merc]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/flashpoints/coop/merc', { settleNow: true }).then(() => renderScores()));
     t.querySelectorAll('[data-heistdo]').forEach((b) => b.onclick = () => {
       const [what, id] = b.dataset.heistdo.split(':');
       act('POST', `/v1/heists/${id}/${what}`, {}).then(() => renderScores());

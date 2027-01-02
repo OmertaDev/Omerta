@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE AUCTION HOUSE ("the sit-down") — the COMPETITIVE, RECURRING $OMR sink. Weekly server-drawn lots
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, ledger, notify } from './game.ts';
-import { AUCTION, CASH_AUCTION, activeGearOf, auctionLotsOf, cashAuctionCycleOf, cashAuctionLotOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
+import { AUCTION, CASH_AUCTION, activeGearOf, auctionLotsOf, cashAuctionCycleOf, cashAuctionLotOf, gearOf, houseAgentSqlCondition, weekOf, collectionSetsOf, collectorRankOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
 import { grantHotLootItem, pickHotLootItemFromRoll } from './hotloot.ts';
@@ -755,6 +755,14 @@ export async function bidCashAuction(
   if (hospitalized(ch)) throw new GameError('hosp', 'No bidding the Black Ledger from a hospital bed.');
   if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before bidding the Black Ledger.');
   if (witproActive(ch)) throw new GameError('witpro', 'No Black Ledger auctions under witness protection.');
+
+  const houseRow = (await client.query(
+    `SELECT 1 FROM accounts a WHERE a.id=$1 AND ${houseAgentSqlCondition('a')} LIMIT 1`,
+    [ch.account_id],
+  )).rows[0];
+  if (houseRow) {
+    throw new GameError('house_agent', 'House Syndicate benchmark agents do not bid on the Black-Ledger Cash Auction.');
+  }
 
   const spec = await ensureCurrentCashAuction(client);
   const amt = parseStrictInt(rawAmount);

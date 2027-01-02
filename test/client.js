@@ -2533,6 +2533,7 @@ const REVIEWED_NOT_ENFORCED = new Map([
   // the sweep, so a new `canFoo` is a decision on the record rather than a silent singleton.
   ['canChooseTrait', 'action gate — mastery "choose your legacy" control (renderLife), shown only when true.'],
   ['canHire', 'action gate — world/heist co-op "hire a gun/hand" control, shown only when true.'],
+  ['canHireMerc', 'singleton Flashpoint Co-op mercenary hire gate — renderScores shows [data-fp-merc] with fp.mercFee only when true (actor already joined, in district, unsettled, and open roles remain).'],
   ['canMentor', 'action gate — mentor "offer to guide" control (renderDiscovery), with eligibility copy.'],
   ['canSeek', 'action gate — "seek a mentor" control (renderDiscovery).'],
   ['canThrow', 'action gate — estate gala control; discloses the tier/Butler/square-book requirement when false.'],

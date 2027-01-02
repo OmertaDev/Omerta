@@ -1030,17 +1030,24 @@ export async function runMarqueePromoter(
   const hasStakes = Boolean((await pool.query("SELECT 1 FROM stakes_races WHERE status='open' AND resolves_at > $1 LIMIT 1", [nowDate])).rows[0]);
 
   let promoted: string | null = null;
-  if (!hasGp && !hasBoxing && !hasPoker && !hasStakes) {
+  // Wave 12: 24h poker tournaments must NOT suppress fast 30-minute marquee events (Grand Prix,
+  // Boxing Main Events, Stakes Races). Rotate a fast 30m event whenever none is active, and open
+  // a daily poker tournament alongside when none is live.
+  const needFastMarquee = !hasGp && !hasBoxing && !hasStakes;
+  if (needFastMarquee || !hasPoker) {
     const slot = slotOverride !== null && slotOverride !== undefined
       ? Number(slotOverride)
       : Math.floor(nowDate.getUTCMinutes() / 15);
-    const rotation = slot === 0
-      ? ['grandprix', 'boxing', 'poker', 'stakes']
+    const fastRotation = slot === 0
+      ? ['grandprix', 'boxing', 'stakes']
       : slot === 1
-      ? ['boxing', 'poker', 'grandprix', 'stakes']
+      ? ['boxing', 'stakes', 'grandprix']
       : slot === 2
-      ? ['poker', 'grandprix', 'boxing', 'stakes']
-      : ['stakes', 'poker', 'grandprix', 'boxing'];
+      ? ['stakes', 'grandprix', 'boxing']
+      : ['grandprix', 'stakes', 'boxing'];
+    const rotation = needFastMarquee
+      ? (hasPoker ? fastRotation : [...fastRotation, 'poker'])
+      : ['poker'];
 
     for (const kind of rotation) {
       if (promoted) break;
